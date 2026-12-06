@@ -1,1 +1,65 @@
+name: Build APK
 
+# Cloud build. No PC and no Termux needed.
+# Reads vidcraft_source.tgz (uploaded in the repo root) and builds an APK.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack source
+        run: |
+          tar -xzf vidcraft_source.tgz
+          echo "--- files ---"
+          find lib android assets -type f | sort
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.24.0'
+          cache: true
+
+      - name: Keep custom Android files
+        run: |
+          mkdir -p /tmp/keep
+          cp android/app/src/main/AndroidManifest.xml /tmp/keep/
+          cp -r android/app/src/main/kotlin /tmp/keep/
+          rm -rf android
+
+      - run: flutter create --org com.example --project-name vidcraft --platforms android .
+
+      - name: Pin minSdk to 24
+        run: |
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            [ -f "$f" ] || continue
+            sed -i -E 's/(minSdk(Version)?[[:space:]]*[=]?[[:space:]]*)flutter\.minSdkVersion/\124/' "$f"
+          done
+
+      - name: Restore custom Android files
+        run: |
+          cp /tmp/keep/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/kotlin
+          cp -r /tmp/keep/kotlin/. android/app/src/main/kotlin/
+
+      - run: flutter pub get
+
+      - run: flutter analyze || true
+
+      - run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vidcraft-apk
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
